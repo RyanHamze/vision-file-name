@@ -10,12 +10,17 @@ from tqdm import tqdm # Import tqdm
 from pathlib import Path # Import Path
 from prompt_toolkit import prompt # Import prompt
 from prompt_toolkit.completion import PathCompleter # Import PathCompleter
+from runtime_config import load_runtime_defaults
 
 # --- Constants ---
-DEFAULT_API_BASE_URL = "http://127.0.0.1:1234/v1"
-DEFAULT_MODEL = "llama3.1-11b-vision-instruct"
+BUILTIN_DEFAULT_API_BASE_URL = "http://127.0.0.1:1234/v1"
+BUILTIN_DEFAULT_MODEL = "llama3.1-11b-vision-instruct"
 DEFAULT_PREFIX = "IMGSCAN"
 SUPPORTED_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+AFFIRMATIVE_RESPONSES = {"y", "yes"}
+RUNTIME_DEFAULTS = load_runtime_defaults()
+DEFAULT_API_BASE_URL = RUNTIME_DEFAULTS.get("api_base_url", BUILTIN_DEFAULT_API_BASE_URL)
+DEFAULT_MODEL = RUNTIME_DEFAULTS.get("model", BUILTIN_DEFAULT_MODEL)
 
 # --- Helper Functions ---
 
@@ -46,10 +51,15 @@ def sanitize_filename(text):
     # Limit length
     return text[:100]
 
+
+def is_affirmative_response(text):
+    """Returns True when the confirmation input should be treated as approval."""
+    return text.strip().lower() in AFFIRMATIVE_RESPONSES
+
 # --- API Interaction ---
 
 def call_vision_api(image_path, api_base_url, model, temperature, max_tokens, verbose=False):
-    """Calls the LMStudio Vision API to get keyword descriptions."""
+    """Calls the configured LM Studio or Ollama-compatible vision endpoint."""
     base64_image = encode_image_to_base64(image_path)
     if not base64_image:
         return None
@@ -108,7 +118,11 @@ def call_vision_api(image_path, api_base_url, model, temperature, max_tokens, ve
         return None
     except requests.exceptions.HTTPError as e:
         if e.response.status_code == 404:
-            tqdm.write(f"API Error: Endpoint {chat_completions_endpoint} not found (404). Check LM Studio server setup.", file=sys.stderr)
+            tqdm.write(
+                f"API Error: Endpoint {chat_completions_endpoint} not found (404). "
+                "Check your LM Studio or Ollama server setup.",
+                file=sys.stderr,
+            )
         else:
             tqdm.write(f"API HTTP Error for {image_path}: {e}", file=sys.stderr)
         return None
@@ -233,7 +247,11 @@ def process_directory(directory_path, api_base_url, model, temperature, max_toke
     if total_files == 0:
         print("No processable image files found.")
         print(f"Skipped {files_skipped_processed} processed, {files_skipped_type} non-image, {files_skipped_hidden} hidden files.")
-        return
+        return {
+            "total_files": 0,
+            "processed_success_count": 0,
+            "processed_fail_count": 0,
+        }
 
     print(f"Found {total_files} image files to process.")
     if files_skipped_processed > 0: print(f"(Skipped {files_skipped_processed} previously processed files)")
@@ -244,6 +262,8 @@ def process_directory(directory_path, api_base_url, model, temperature, max_toke
     processed_success_count = 0
     processed_fail_count = 0
 
+    if dry_run:
+        print("Dry run mode is enabled. The API will still be called to preview filenames.")
     print(f"Starting processing... (Dry Run: {dry_run})")
     with tqdm(total=total_files, unit="file", desc="Processing Images") as pbar:
         for filepath, root_dir in files_to_process:
@@ -275,11 +295,15 @@ def process_directory(directory_path, api_base_url, model, temperature, max_toke
         print(f"Failed to process {processed_fail_count} files (API errors, bad descriptions, rename errors, etc.).")
     print("--------------------------")
 
+    return {
+        "total_files": total_files,
+        "processed_success_count": processed_success_count,
+        "processed_fail_count": processed_fail_count,
+    }
 
-# --- Main Execution ---
 
-if __name__ == "__main__":
-    parser_description = "Scan images, get keyword descriptions via API, and rename files."
+def main():
+    parser_description = "Scan images, get keyword descriptions from LM Studio or Ollama, and rename files."
     parser = argparse.ArgumentParser(
         description=parser_description,
         formatter_class=argparse.ArgumentDefaultsHelpFormatter
@@ -291,9 +315,9 @@ if __name__ == "__main__":
 
     # API Configuration
     parser.add_argument("--api-base-url", default=DEFAULT_API_BASE_URL,
-                        help="Base URL of the OpenAI-compatible API (e.g., LM Studio).")
+                        help="Base URL of the LM Studio or Ollama-compatible API.")
     parser.add_argument("--model", default=DEFAULT_MODEL,
-                        help="Model name to use for API calls.")
+                        help="Model name to use for API calls. This is provider-specific.")
     parser.add_argument("--temperature", type=float, default=0.3,
                         help="LLM temperature (creativity). Lower is more focused.")
     parser.add_argument("--max-tokens", type=int, default=50,
@@ -313,7 +337,7 @@ if __name__ == "__main__":
     parser.add_argument("--skip-processed", action=argparse.BooleanOptionalAction, default=True,
                         help="Skip files that appear already processed based on prefix and naming scheme.")
     parser.add_argument("--dry-run", action="store_true",
-                        help="Show what would be renamed without actually changing files.")
+                        help="Show what would be renamed without actually changing files. Still calls the API to generate filenames.")
     parser.add_argument("-v", "--verbose", action="store_true",
                         help="Enable verbose output (show API calls, skipped files, etc.).")
     parser.add_argument("-y", "--yes", action="store_true",
@@ -340,10 +364,10 @@ if __name__ == "__main__":
             target_directory_path = Path(selected_path_str).expanduser()
         except EOFError: # Handle Ctrl+D or similar
             print("\nOperation cancelled by user.", file=sys.stderr)
-            sys.exit(1)
+            return 1
         except KeyboardInterrupt: # Handle Ctrl+C
             print("\nOperation cancelled by user.", file=sys.stderr)
-            sys.exit(1)
+            return 1
     # else: # Require target_directory if interactive part is commented out
     #     print("Error: Target directory must be specified with -d or --target-directory when interactive prompt is disabled.", file=sys.stderr)
     #     sys.exit(1)
@@ -351,7 +375,7 @@ if __name__ == "__main__":
     # --- Validate Target Directory --- 
     if not target_directory_path or not target_directory_path.is_dir():
          print(f"Error: Target directory not found or invalid: {target_directory_path}", file=sys.stderr)
-         sys.exit(1)
+         return 1
     else:
         # Use the validated absolute path string
         args.target_directory = str(target_directory_path.resolve())
@@ -379,19 +403,19 @@ if __name__ == "__main__":
         print(f"  Dry Run:          {args.dry_run}")
         print("----------------------")
         try:
-            confirm = prompt("Proceed with processing? (y/N): ").lower()
-            if confirm != 'y':
+            confirm = prompt("Proceed with processing? (y/N): ")
+            if not is_affirmative_response(confirm):
                 print("Operation cancelled by user.")
-                sys.exit(0)
+                return 0
         except EOFError:
             print("\nOperation cancelled by user.", file=sys.stderr)
-            sys.exit(1)
+            return 1
         except KeyboardInterrupt:
              print("\nOperation cancelled by user.", file=sys.stderr)
-             sys.exit(1)
+             return 1
 
     # --- Call the main processing function --- 
-    process_directory(
+    summary = process_directory(
         directory_path=args.target_directory,
         api_base_url=args.api_base_url,
         model=args.model,
@@ -404,4 +428,11 @@ if __name__ == "__main__":
         verbose=args.verbose
     )
 
-    print("Image processing complete.") 
+    print("Image processing complete.")
+    return 1 if summary["processed_fail_count"] > 0 else 0
+
+
+# --- Main Execution ---
+
+if __name__ == "__main__":
+    sys.exit(main())

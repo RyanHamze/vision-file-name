@@ -78,4 +78,7 @@ dmypy.json
 .vscode/
 
 # MacOS specific
-.DS_Store 
+.DS_Store
+
+# Local runtime bootstrap defaults
+.vision-file-name.local.json
