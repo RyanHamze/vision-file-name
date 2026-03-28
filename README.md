@@ -1,14 +1,14 @@
 # Vision File Name: Automatic Image Tagger & Renamer
 
-[![GitHub Repo](https://img.shields.io/badge/GitHub-ImageScan-blue?logo=github)](https://github.com/rogu3bear/ImageScan)
+[![GitHub Repo](https://img.shields.io/badge/GitHub-Vision%20File%20Name-blue?logo=github)](https://github.com/rogu3bear/vision-file-name)
 
-**Version:** v0.2.0
+**Version:** v0.3.0
 
 ---
 
 ## Overview
 
-**ImageScan** is a command-line tool that scans directories for images, sends them to an OpenAI-compatible vision model API (e.g., LMStudio), generates concise descriptive keywords, and renames the image files accordingly. This streamlines image organization, searchability, and dataset preparation.
+**Vision File Name** is a command-line tool that scans directories for images, sends them to a local OpenAI-compatible vision endpoint such as LM Studio or Ollama, generates concise descriptive keywords, and renames the image files accordingly. This streamlines image organization, searchability, and dataset preparation.
 
 ---
 
@@ -16,7 +16,7 @@
 
 - **Recursive Directory Scanning:** Processes all images in a target directory and its subdirectories.
 - **Flexible Image Format Support:** Handles PNG, JPG, JPEG, WEBP, and GIF files.
-- **OpenAI-Compatible API Integration:** Works with local or remote vision models (e.g., LMStudio, OpenAI API).
+- **LM Studio / Ollama Integration:** Works with local vision models exposed through LM Studio or Ollama's OpenAI-compatible endpoints.
 - **Configurable Prompts & Naming Schemes:** Choose how files are renamed and how keywords are generated.
 - **Dry-Run & Verbose Modes:** Preview changes and get detailed logs before making modifications.
 - **Progress Bar:** Visual feedback for large batches.
@@ -31,26 +31,42 @@
 
 ```bash
 git clone https://github.com/rogu3bear/vision-file-name.git
-cd ImageScan
+cd vision-file-name
 ```
 
-### 2. Create & Activate a Virtual Environment
+### 2. Bootstrap the Machine and Repo (Recommended)
 
 ```bash
-python -m venv .venv
+python3 bootstrap.py --provider auto
+```
+
+This inspects the current machine, reports CPU / memory / disk details, prepares a plan for a local runtime, and shows the repo dependency bootstrap steps.
+On Windows, replace `python3` with `py -3` in the bootstrap commands below.
+
+- `--provider auto` now considers the current machine, installed runtimes, memory/disk thresholds, and local GPU backend before choosing a provider.
+- Use `python3 bootstrap.py --provider ollama --apply` to create `.venv`, install Python dependencies, install Ollama if needed, start the local server when possible, and pull the selected model when Ollama is available.
+- Use `python3 bootstrap.py --provider lmstudio --apply` to create `.venv`, install Python dependencies, and open the official LM Studio download page if LM Studio is not already installed.
+- Use `python3 bootstrap.py --provider auto --json` to inspect the detected specs, selected provider, readiness state, and remaining manual steps.
+- `--apply` now distinguishes between `ready_to_rename=true` and partial setup. If manual steps remain, the command exits non-zero instead of claiming the machine is fully ready.
+- Successful bootstrap writes local runtime defaults to `.vision-file-name.local.json`, so `image_processor.py` reuses the chosen API base URL and model by default on that machine.
+
+### 3. Create & Activate a Virtual Environment Manually
+
+```bash
+python3 -m venv .venv
 source .venv/bin/activate  # macOS/Linux
 # .venv\Scripts\activate  # Windows
 ```
 
-### 3. Install Dependencies
+### 4. Install Dependencies
 
 ```bash
-pip install -r requirements.txt
+.venv/bin/pip install -r requirements.txt
 ```
 
-### 4. Start Your API Server
-- Launch your OpenAI-compatible vision model server (e.g., LMStudio).
-- Ensure the model is loaded and the API is accessible (default: `http://127.0.0.1:1234/v1`).
+### 5. Start Your Local Vision Server
+- **LM Studio:** Start the local server from the Developer tab and keep a vision-capable model loaded. Default base URL: `http://127.0.0.1:1234/v1`
+- **Ollama:** Start Ollama, pull a vision-capable model, and use its OpenAI-compatible endpoint. Default base URL: `http://127.0.0.1:11434/v1`
 
 ---
 
@@ -59,22 +75,30 @@ pip install -r requirements.txt
 Run the script from your terminal:
 
 ```bash
-python image_processor.py [OPTIONS] [-d <path_to_image_directory>]
+.venv/bin/python image_processor.py [OPTIONS] [-d <path_to_image_directory>]
 ```
 
 ### Common Examples
 
 - **Interactive directory selection:**
   ```bash
-  python image_processor.py
+  .venv/bin/python image_processor.py
   ```
 - **Specify directory, dry run, verbose:**
   ```bash
-  python image_processor.py -d ~/Pictures/Products --dry-run -v
+  .venv/bin/python image_processor.py -d ~/Pictures/Products --dry-run -v
+  ```
+- **Use Ollama instead of LM Studio:**
+  ```bash
+  .venv/bin/python image_processor.py -d ./images -y --api-base-url http://127.0.0.1:11434/v1 --model <your-ollama-vision-model>
+  ```
+- **Inspect bootstrap readiness for the current machine:**
+  ```bash
+  python3 bootstrap.py --provider auto --json
   ```
 - **Skip confirmation prompt:**
   ```bash
-  python image_processor.py -d ./images -y
+  .venv/bin/python image_processor.py -d ./images -y
   ```
 
 ### Key Options
@@ -82,9 +106,9 @@ python image_processor.py [OPTIONS] [-d <path_to_image_directory>]
 - `-d`, `--target-directory DIR`  
   Directory to scan (prompts interactively if omitted).
 - `--api-base-url URL`  
-  API server base URL (default: `http://127.0.0.1:1234/v1`).
+  API server base URL. LM Studio defaults to `http://127.0.0.1:1234/v1`; Ollama defaults to `http://127.0.0.1:11434/v1`.
 - `--model MODEL_NAME`  
-  Model identifier (default: `llama-3.2-11b-vision-instruct`).
+  Model identifier (default: `llama3.1-11b-vision-instruct`). Model names are provider-specific and may differ between LM Studio and Ollama.
 - `--temperature FLOAT`  
   LLM temperature (default: 0.3).
 - `--max-tokens INT`  
@@ -96,7 +120,7 @@ python image_processor.py [OPTIONS] [-d <path_to_image_directory>]
 - `--skip-processed/--no-skip-processed`  
   Skip files already processed (default: True).
 - `--dry-run`  
-  Preview changes without renaming files.
+  Preview changes without renaming files. The API is still called to generate filenames.
 - `-y`, `--yes`  
   Skip confirmation prompt.
 - `-v`, `--verbose`  
@@ -109,8 +133,9 @@ python image_processor.py [OPTIONS] [-d <path_to_image_directory>]
 ## Configuration & Customization
 
 - **API Server:**
-  - Must be OpenAI-compatible (e.g., LMStudio, OpenAI API).
-  - Ensure the model supports vision/image input.
+  - Must expose `POST /v1/chat/completions` (for example, LM Studio or Ollama).
+  - Ensure the selected model supports vision/image input.
+  - This script does not send an `Authorization` header; it is intended for local LM Studio/Ollama use.
 - **Prompt Customization:**
   - The internal prompt is optimized for concise, underscored keywords.
   - For advanced use, modify the prompt in `image_processor.py`.
@@ -119,6 +144,13 @@ python image_processor.py [OPTIONS] [-d <path_to_image_directory>]
   - `prefix_desc`: `{prefix}_{desc}.ext`
   - `desc_only`: `{desc}.ext` (cannot skip processed files reliably)
 
+## Automation Notes
+
+- Exit code `0`: all attempted files succeeded, or there were no processable image files.
+- Exit code `1`: one or more files failed, or the CLI was interrupted by invalid input or a validation error.
+- `bootstrap.py` exit code `0`: the repo and local runtime are ready for image renaming.
+- `bootstrap.py` exit code `2`: bootstrap actions ran, but manual steps remain before the runtime is ready.
+
 ---
 
 ## Troubleshooting
@@ -126,6 +158,7 @@ python image_processor.py [OPTIONS] [-d <path_to_image_directory>]
 - **API Errors:**
   - Ensure your API server is running and accessible.
   - Check model compatibility and logs for errors (404, 500, timeouts).
+  - For Ollama, confirm you are using the `/v1` base URL and a vision-capable model name.
 - **File Not Renamed:**
   - Check for invalid characters in generated keywords.
   - Use `--dry-run` and `-v` to debug.
@@ -148,9 +181,9 @@ This project is licensed under the MIT License. See [LICENSE](LICENSE) for detai
 
 ## Links
 
-- **GitHub Repository:** [https://github.com/rogu3bear/ImageScan](https://github.com/rogu3bear/vision-file-name)
-- **LMStudio:** [https://lmstudio.ai/](https://lmstudio.ai/)
-- **OpenAI API Docs:** [https://platform.openai.com/docs/api-reference](https://platform.openai.com/docs/api-reference)
+- **GitHub Repository:** [https://github.com/rogu3bear/vision-file-name](https://github.com/rogu3bear/vision-file-name)
+- **LM Studio local server docs:** [https://lmstudio.ai/docs/developer/core/server](https://lmstudio.ai/docs/developer/core/server)
+- **Ollama OpenAI compatibility docs:** [https://docs.ollama.com/api/openai-compatibility](https://docs.ollama.com/api/openai-compatibility)
 
 ---
 
